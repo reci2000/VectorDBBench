@@ -464,6 +464,15 @@ class CommonTypedDict(TypedDict):
             show_default=True,
         ),
     ]
+    collection_name: Annotated[
+        str | None,
+        click.option(
+            "--collection-name",
+            type=str,
+            default=None,
+            help="Collection name. Use 'auto' to generate from index+dataset params.",
+        ),
+    ]
 
 
 class HNSWBaseTypedDict(TypedDict):
@@ -653,6 +662,7 @@ def run(
             parameters["search_concurrent"],
         ),
         load_concurrency=parameters["load_concurrency"],
+        collection_name=parameters.get("collection_name"),
     )
     task_label = parameters["task_label"]
 

@@ -1,0 +1,11 @@
+milvushnsw:
+  task_label: sweep_hnsw_float
+  search_serial: False
+  case_type: Performance768D1M
+  uri: http://172.28.48.35:19530
+  k: 100
+  m: 16
+  ef_construction: 300
+  ef_search: 100
+  concurrency_duration: 30
+  num_concurrency: 1,4,8,16,32,64,128,256

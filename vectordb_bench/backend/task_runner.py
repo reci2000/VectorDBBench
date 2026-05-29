@@ -123,10 +123,20 @@ class CaseRunner(BaseModel):
             # If anything goes wrong, fall back silently; Doris will use its default name logic
             collection_name = None
 
+        # Explicit collection_name from TaskConfig (CLI --collection-name or YAML)
+        if self.config.collection_name and not collection_name:
+            if self.config.collection_name == "auto":
+                collection_name = self._generate_collection_name()
+            else:
+                collection_name = self.config.collection_name
+
         # Check if collection_name is in the db_config (e.g., for Zilliz, Milvus)
         db_config_dict = self.config.db_config.to_dict()
         if "collection_name" in db_config_dict and not collection_name:
             collection_name = db_config_dict.pop("collection_name")
+
+        if collection_name:
+            log.info(f"Using collection name: {collection_name}")
 
         self.db = db_cls(
             dim=self.ca.dataset.data.dim,
@@ -136,6 +146,72 @@ class CaseRunner(BaseModel):
             with_scalar_labels=self.ca.with_scalar_labels,
             **({"collection_name": collection_name} if collection_name else {}),
         )
+
+    def _generate_collection_name(self) -> str | None:
+        """Auto-generate a descriptive collection name from index config + dataset.
+
+        Format: {index_type}_m{M}_ef{efConstruction}_{dataset}_{size}_{dim}d
+        Example: hnsw_m16_ef300_cohere_1m_768d
+        """
+        try:
+            cfg = self.config.db_case_config
+            ds = self.ca.dataset.data
+
+            # Index type
+            idx = getattr(cfg, 'index', None)
+            idx_name = str(idx.value).lower() if idx else "default"
+            # remove _sq suffix from index name (e.g. hnsw_sq -> hnsw)
+            if idx_name.endswith("_sq"):
+                idx_name = idx_name[:-3]
+
+            # SQ type suffix
+            sq_type = getattr(cfg, 'sq_type', None)
+            if sq_type:
+                idx_name = f"{idx_name}_{sq_type}"
+
+            # Quantization refine
+            refine = getattr(cfg, 'refine', None)
+            refine_type = getattr(cfg, 'refine_type', None)
+            if refine and refine_type:
+                if refine_type != sq_type:
+                    idx_name = f"{idx_name}_r{refine_type}"
+
+            # Index params
+            params = []
+            m = getattr(cfg, 'M', None)
+            if m is not None:
+                params.append(f"m{m}")
+            ef = getattr(cfg, 'efConstruction', None)
+            if ef is not None:
+                params.append(f"ef{ef}")
+            nlist = getattr(cfg, 'nlist', None)
+            if nlist is not None:
+                params.append(f"nl{nlist}")
+
+            # Dataset
+            ds_name = ds.name.lower()
+            size = ds.size
+            if size >= 1_000_000:
+                size_str = f"{size // 1_000_000}m"
+            elif size >= 1_000:
+                size_str = f"{size // 1_000}k"
+            else:
+                size_str = str(size)
+
+            parts = [idx_name] + params + [ds_name, f"{ds.dim}d", size_str]
+            name = "_".join(parts)
+            name = re.sub(r'[^a-z0-9_]', '_', name).strip('_')
+            name = re.sub(r'_+', '_', name)
+
+            if len(name) > 63:
+                h = hashlib.md5(name.encode(), usedforsecurity=False).hexdigest()[:6]
+                name = f"{name[:(63-7)]}_{h}"
+
+            log.info(f"Auto-generated collection name: {name}")
+            return name
+        except Exception:
+            log.warning("Failed to auto-generate collection name, using client default")
+            return None
 
     def _pre_run(self, drop_old: bool = True):
         try:
